@@ -12,6 +12,7 @@ from scipy._lib._util import MapWrapper, _ScalarFunctionWrapper
 from scipy.sparse import csr_array, csc_array, lil_array
 from scipy._lib._array_api import xp_result_type, array_namespace, xp_device
 from scipy._lib._array_api_no_0d import xp_assert_close
+from scipy._external import array_api_extra as xpx
 
 from scipy.optimize._numdiff import (
     _adjust_scheme_to_bounds, approx_derivative, check_derivative,
@@ -157,88 +158,110 @@ class TestAdjustSchemeToBounds:
         assert_equal(one_sided, np.array([False, True]))
 
 
+@pytest.mark.uses_xp_capabilities(False)
 class TestApproxDerivativesDense:
+    # All `fun_*`/`jac_*` helpers below derive their array namespace from
+    # the `x` they are actually called with (`array_namespace(x)`), and use
+    # only `xp.*` elementwise/manipulation functions (never raw `np.*`) to
+    # build their return value. That makes them array-API generic: called
+    # with a NumPy `x0` they behave exactly as before; called with another
+    # backend's `x0` (via the `xp` fixture) they stay in that backend end
+    # to end, so tests can assert `array_namespace(result) == xp`.
     def fun_scalar_scalar(self, x):
-        return np.sinh(x)
+        xp = array_namespace(x)
+        return xp.sinh(x)
 
     def jac_scalar_scalar(self, x):
-        return np.cosh(x)
+        xp = array_namespace(x)
+        return xp.cosh(x)
 
     def fun_scalar_vector(self, x):
-        return np.array([x[0]**2, np.tan(x[0]), np.exp(x[0])])
+        xp = array_namespace(x)
+        return xp.stack([x[0]**2, xp.tan(x[0]), xp.exp(x[0])])
 
     def jac_scalar_vector(self, x):
-        return np.array(
-            [2 * x[0], np.cos(x[0]) ** -2, np.exp(x[0])]).reshape(-1, 1)
+        xp = array_namespace(x)
+        j = xp.stack([2 * x[0], xp.cos(x[0]) ** -2, xp.exp(x[0])])
+        return xp.reshape(j, (-1, 1))
 
     def fun_vector_scalar(self, x):
-        return np.sin(x[0] * x[1]) * np.log(x[0])
+        xp = array_namespace(x)
+        return xp.sin(x[0] * x[1]) * xp.log(x[0])
 
     def wrong_dimensions_fun(self, x):
-        return np.array([x**2, np.tan(x), np.exp(x)])
+        xp = array_namespace(x)
+        return xp.stack([x**2, xp.tan(x), xp.exp(x)])
 
     def jac_vector_scalar(self, x):
-        return np.array([
-            x[1] * np.cos(x[0] * x[1]) * np.log(x[0]) +
-            np.sin(x[0] * x[1]) / x[0],
-            x[0] * np.cos(x[0] * x[1]) * np.log(x[0])
+        xp = array_namespace(x)
+        return xp.stack([
+            x[1] * xp.cos(x[0] * x[1]) * xp.log(x[0]) +
+            xp.sin(x[0] * x[1]) / x[0],
+            x[0] * xp.cos(x[0] * x[1]) * xp.log(x[0])
         ])
 
     def fun_vector_vector(self, x):
-        return np.array([
-            x[0] * np.sin(x[1]),
-            x[1] * np.cos(x[0]),
+        xp = array_namespace(x)
+        return xp.stack([
+            x[0] * xp.sin(x[1]),
+            x[1] * xp.cos(x[0]),
             x[0] ** 3 * x[1] ** -0.5
         ])
 
     def fun_vector_vector_with_arg(self, x, arg):
         """Used to test passing custom arguments with check_derivative()"""
         assert arg == 42
-        return np.array([
-            x[0] * np.sin(x[1]),
-            x[1] * np.cos(x[0]),
-            x[0] ** 3 * x[1] ** -0.5
-        ])
+        return self.fun_vector_vector(x)
 
     def jac_vector_vector(self, x):
-        return np.array([
-            [np.sin(x[1]), x[0] * np.cos(x[1])],
-            [-x[1] * np.sin(x[0]), np.cos(x[0])],
+        xp = array_namespace(x)
+        row0 = xp.stack([xp.sin(x[1]), x[0] * xp.cos(x[1])])
+        row1 = xp.stack([-x[1] * xp.sin(x[0]), xp.cos(x[0])])
+        row2 = xp.stack(
             [3 * x[0] ** 2 * x[1] ** -0.5, -0.5 * x[0] ** 3 * x[1] ** -1.5]
-        ])
+        )
+        return xp.stack([row0, row1, row2])
 
     def jac_vector_vector_with_arg(self, x, arg):
         """Used to test passing custom arguments with check_derivative()"""
         assert arg == 42
-        return np.array([
-            [np.sin(x[1]), x[0] * np.cos(x[1])],
-            [-x[1] * np.sin(x[0]), np.cos(x[0])],
-            [3 * x[0] ** 2 * x[1] ** -0.5, -0.5 * x[0] ** 3 * x[1] ** -1.5]
-        ])
+        return self.jac_vector_vector(x)
 
     def fun_parametrized(self, x, c0, c1=1.0):
-        return np.array([np.exp(c0 * x[0]), np.exp(c1 * x[1])])
+        xp = array_namespace(x)
+        return xp.stack([xp.exp(c0 * x[0]), xp.exp(c1 * x[1])])
 
     def jac_parametrized(self, x, c0, c1=0.1):
-        return np.array([
-            [c0 * np.exp(c0 * x[0]), 0],
-            [0, c1 * np.exp(c1 * x[1])]
-        ])
+        xp = array_namespace(x)
+        zero = xp.zeros_like(x[0])
+        row0 = xp.stack([c0 * xp.exp(c0 * x[0]), zero])
+        row1 = xp.stack([zero, c1 * xp.exp(c1 * x[1])])
+        return xp.stack([row0, row1])
 
     def fun_with_nan(self, x):
-        return x if np.abs(x) <= 1e-8 else np.nan
+        xp = array_namespace(x)
+        # `bool()` requires a 0-d array per the standard (array_api_strict
+        # enforces this strictly); `xp.all` reduces a 1-element array to 0-d
+        # uniformly regardless of x's actual shape.
+        close = bool(xp.all(xp.abs(x) <= 1e-8))
+        return x if close else xp.full_like(x, xp.nan)
 
     def jac_with_nan(self, x):
-        return 1.0 if np.abs(x) <= 1e-8 else np.nan
+        xp = array_namespace(x)
+        close = bool(xp.all(xp.abs(x) <= 1e-8))
+        return xp.ones_like(x) if close else xp.full_like(x, xp.nan)
 
     def fun_zero_jacobian(self, x):
-        return np.array([x[0] * x[1], np.cos(x[0] * x[1])])
+        xp = array_namespace(x)
+        return xp.stack([x[0] * x[1], xp.cos(x[0] * x[1])])
 
     def jac_zero_jacobian(self, x):
-        return np.array([
-            [x[1], x[0]],
-            [-x[1] * np.sin(x[0] * x[1]), -x[0] * np.sin(x[0] * x[1])]
-        ])
+        xp = array_namespace(x)
+        row0 = xp.stack([x[1], x[0]])
+        row1 = xp.stack(
+            [-x[1] * xp.sin(x[0] * x[1]), -x[0] * xp.sin(x[0] * x[1])]
+        )
+        return xp.stack([row0, row1])
 
     def jac_non_numpy(self, x):
         # x can be a scalar or an array [val].
@@ -246,44 +269,55 @@ class TestApproxDerivativesDense:
         xp = np.asarray(x).item()
         return math.exp(xp)
 
-    def test_scalar_scalar(self):
-        x0 = 1.0
+    def test_scalar_scalar(self, xp):
+        x0 = xp.asarray(1.0)
+        jac_true = self.jac_scalar_scalar(xpx.atleast_nd(x0, ndim=1, xp=xp))
         jac_diff_2 = approx_derivative(self.fun_scalar_scalar, x0,
                                        method='2-point')
         jac_diff_3 = approx_derivative(self.fun_scalar_scalar, x0)
         jac_diff_4 = approx_derivative(self.fun_scalar_scalar, x0,
                                        method='cs')
-        jac_true = self.jac_scalar_scalar(x0)
-        assert_allclose(jac_diff_2, jac_true, rtol=1e-6)
-        assert_allclose(jac_diff_3, jac_true, rtol=1e-9)
-        assert_allclose(jac_diff_4, jac_true, rtol=1e-12)
+        for jac_diff in (jac_diff_2, jac_diff_3, jac_diff_4):
+            assert array_namespace(jac_diff) == xp
+        xp_assert_close(jac_diff_2, jac_true, rtol=1e-6)
+        xp_assert_close(jac_diff_3, jac_true, rtol=1e-9)
+        xp_assert_close(jac_diff_4, jac_true, rtol=1e-12)
 
-    def test_scalar_scalar_abs_step(self):
+    def test_scalar_scalar_abs_step(self, xp):
         # can approx_derivative use abs_step?
-        x0 = 1.0
+        x0 = xp.asarray(1.0)
+        jac_true = self.jac_scalar_scalar(xpx.atleast_nd(x0, ndim=1, xp=xp))
         jac_diff_2 = approx_derivative(self.fun_scalar_scalar, x0,
                                        method='2-point', abs_step=1.49e-8)
         jac_diff_3 = approx_derivative(self.fun_scalar_scalar, x0,
                                        abs_step=1.49e-8)
         jac_diff_4 = approx_derivative(self.fun_scalar_scalar, x0,
                                        method='cs', abs_step=1.49e-8)
-        jac_true = self.jac_scalar_scalar(x0)
-        assert_allclose(jac_diff_2, jac_true, rtol=1e-6)
-        assert_allclose(jac_diff_3, jac_true, rtol=1e-9)
-        assert_allclose(jac_diff_4, jac_true, rtol=1e-12)
+        for jac_diff in (jac_diff_2, jac_diff_3, jac_diff_4):
+            assert array_namespace(jac_diff) == xp
+        xp_assert_close(jac_diff_2, jac_true, rtol=1e-6)
+        xp_assert_close(jac_diff_3, jac_true, rtol=1e-9)
+        xp_assert_close(jac_diff_4, jac_true, rtol=1e-12)
 
-    def test_scalar_vector(self):
-        x0 = 0.5
+    @pytest.mark.skip_xp_backends(
+        'jax.numpy',
+        reason="jax's x64 configuration isn't inherited by spawned "
+               'multiprocessing workers, so results come back in float32'
+    )
+    def test_scalar_vector(self, xp):
+        x0 = xp.asarray(0.5)
+        jac_true = self.jac_scalar_vector(xpx.atleast_nd(x0, ndim=1, xp=xp))
         with MapWrapper(1 if IS_WASM else 2) as mapper:
             jac_diff_2 = approx_derivative(self.fun_scalar_vector, x0,
                                            method='2-point', workers=mapper)
         jac_diff_3 = approx_derivative(self.fun_scalar_vector, x0, workers=map)
         jac_diff_4 = approx_derivative(self.fun_scalar_vector, x0,
                                        method='cs', workers=None)
-        jac_true = self.jac_scalar_vector(np.atleast_1d(x0))
-        assert_allclose(jac_diff_2, jac_true, rtol=1e-6)
-        assert_allclose(jac_diff_3, jac_true, rtol=1e-9)
-        assert_allclose(jac_diff_4, jac_true, rtol=1e-12)
+        for jac_diff in (jac_diff_2, jac_diff_3, jac_diff_4):
+            assert array_namespace(jac_diff) == xp
+        xp_assert_close(jac_diff_2, jac_true, rtol=1e-6)
+        xp_assert_close(jac_diff_3, jac_true, rtol=1e-9)
+        xp_assert_close(jac_diff_4, jac_true, rtol=1e-12)
 
     @pytest.mark.fail_slow(5.0)
     def test_workers_evaluations_and_nfev(self):
@@ -321,65 +355,83 @@ class TestApproxDerivativesDense:
         assert_equal(md3, d3)
         assert_equal(md4, d4)
 
-    def test_vector_scalar(self):
-        x0 = np.array([100.0, -0.5])
+    def test_vector_scalar(self, xp):
+        x0 = xp.asarray([100.0, -0.5])
+        jac_true = self.jac_vector_scalar(x0)
         jac_diff_2 = approx_derivative(self.fun_vector_scalar, x0,
                                        method='2-point')
         jac_diff_3 = approx_derivative(self.fun_vector_scalar, x0)
         jac_diff_4 = approx_derivative(self.fun_vector_scalar, x0,
                                        method='cs')
-        jac_true = self.jac_vector_scalar(x0)
-        assert_allclose(jac_diff_2, jac_true, rtol=1e-6)
-        assert_allclose(jac_diff_3, jac_true, rtol=1e-7)
-        assert_allclose(jac_diff_4, jac_true, rtol=1e-12)
+        for jac_diff in (jac_diff_2, jac_diff_3, jac_diff_4):
+            assert array_namespace(jac_diff) == xp
+        xp_assert_close(jac_diff_2, jac_true, rtol=1e-6)
+        xp_assert_close(jac_diff_3, jac_true, rtol=1e-7)
+        xp_assert_close(jac_diff_4, jac_true, rtol=1e-12)
 
-    def test_vector_scalar_abs_step(self):
+    def test_vector_scalar_abs_step(self, xp):
         # can approx_derivative use abs_step?
-        x0 = np.array([100.0, -0.5])
+        x0 = xp.asarray([100.0, -0.5])
+        jac_true = self.jac_vector_scalar(x0)
         jac_diff_2 = approx_derivative(self.fun_vector_scalar, x0,
                                        method='2-point', abs_step=1.49e-8)
         jac_diff_3 = approx_derivative(self.fun_vector_scalar, x0,
                                        abs_step=1.49e-8, rel_step=np.inf)
         jac_diff_4 = approx_derivative(self.fun_vector_scalar, x0,
                                        method='cs', abs_step=1.49e-8)
-        jac_true = self.jac_vector_scalar(x0)
-        assert_allclose(jac_diff_2, jac_true, rtol=1e-6)
-        assert_allclose(jac_diff_3, jac_true, rtol=3e-9)
-        assert_allclose(jac_diff_4, jac_true, rtol=1e-12)
+        for jac_diff in (jac_diff_2, jac_diff_3, jac_diff_4):
+            assert array_namespace(jac_diff) == xp
+        xp_assert_close(jac_diff_2, jac_true, rtol=1e-6)
+        xp_assert_close(jac_diff_3, jac_true, rtol=3e-9)
+        xp_assert_close(jac_diff_4, jac_true, rtol=1e-12)
 
-    def test_vector_vector(self):
-        x0 = np.array([-100.0, 0.2])
+    @pytest.mark.skip_xp_backends(
+        'jax.numpy',
+        reason="jax's x64 configuration isn't inherited by spawned "
+               'multiprocessing workers, so results come back in float32'
+    )
+    def test_vector_vector(self, xp):
+        x0 = xp.asarray([-100.0, 0.2])
+        jac_true = self.jac_vector_vector(x0)
         jac_diff_2 = approx_derivative(self.fun_vector_vector, x0,
                                        method='2-point')
         jac_diff_3 = approx_derivative(self.fun_vector_vector, x0)
         with MapWrapper(1 if IS_WASM else 2) as mapper:
             jac_diff_4 = approx_derivative(self.fun_vector_vector, x0,
                                            method='cs', workers=mapper)
-        jac_true = self.jac_vector_vector(x0)
-        assert_allclose(jac_diff_2, jac_true, rtol=1e-5)
-        assert_allclose(jac_diff_3, jac_true, rtol=1e-6)
-        assert_allclose(jac_diff_4, jac_true, rtol=1e-12)
+        for jac_diff in (jac_diff_2, jac_diff_3, jac_diff_4):
+            assert array_namespace(jac_diff) == xp
+        xp_assert_close(jac_diff_2, jac_true, rtol=1e-5)
+        xp_assert_close(jac_diff_3, jac_true, rtol=1e-6)
+        xp_assert_close(jac_diff_4, jac_true, rtol=1e-12)
 
-    def test_wrong_dimensions(self):
-        x0 = 1.0
+    def test_wrong_dimensions(self, xp):
+        x0 = xp.asarray(1.0)
         assert_raises(RuntimeError, approx_derivative,
                       self.wrong_dimensions_fun, x0)
-        f0 = self.wrong_dimensions_fun(np.atleast_1d(x0))
+        f0 = self.wrong_dimensions_fun(xpx.atleast_nd(x0, ndim=1, xp=xp))
         assert_raises(ValueError, approx_derivative,
                       self.wrong_dimensions_fun, x0, f0=f0)
 
-    def test_custom_rel_step(self):
-        x0 = np.array([-0.1, 0.1])
+    def test_custom_rel_step(self, xp):
+        x0 = xp.asarray([-0.1, 0.1])
+        jac_true = self.jac_vector_vector(x0)
         jac_diff_2 = approx_derivative(self.fun_vector_vector, x0,
                                        method='2-point', rel_step=1e-4)
         jac_diff_3 = approx_derivative(self.fun_vector_vector, x0,
                                        rel_step=1e-4)
-        jac_true = self.jac_vector_vector(x0)
-        assert_allclose(jac_diff_2, jac_true, rtol=1e-2)
-        assert_allclose(jac_diff_3, jac_true, rtol=1e-4)
+        for jac_diff in (jac_diff_2, jac_diff_3):
+            assert array_namespace(jac_diff) == xp
+        xp_assert_close(jac_diff_2, jac_true, rtol=1e-2)
+        xp_assert_close(jac_diff_3, jac_true, rtol=1e-4)
 
-    def test_options(self):
-        x0 = np.array([1.0, 1.0])
+    @pytest.mark.skip_xp_backends(
+        'dask.array',
+        reason='boolean-mask writes used to adjust steps near bounds '
+               'produce unknown chunk sizes'
+    )
+    def test_options(self, xp):
+        x0 = xp.asarray([1.0, 1.0])
         c0 = -1.0
         c1 = 1.0
         lb = 0.0
@@ -393,87 +445,114 @@ class TestApproxDerivativesDense:
         jac_diff_3 = approx_derivative(
             self.fun_parametrized, x0, rel_step=rel_step,
             f0=f0, args=(c0,), kwargs=dict(c1=c1), bounds=(lb, ub))
-        assert_allclose(jac_diff_2, jac_true, rtol=1e-6)
-        assert_allclose(jac_diff_3, jac_true, rtol=1e-9)
+        for jac_diff in (jac_diff_2, jac_diff_3):
+            assert array_namespace(jac_diff) == xp
+        xp_assert_close(jac_diff_2, jac_true, rtol=1e-6)
+        xp_assert_close(jac_diff_3, jac_true, rtol=1e-9)
 
-    def test_with_bounds_2_point(self):
+    @pytest.mark.skip_xp_backends(
+        'dask.array',
+        reason='boolean-mask writes used to adjust steps near bounds '
+               'produce unknown chunk sizes'
+    )
+    def test_with_bounds_2_point(self, xp):
         lb = -np.ones(2)
         ub = np.ones(2)
 
-        x0 = np.array([-2.0, 0.2])
+        x0 = xp.asarray([-2.0, 0.2])
         assert_raises(ValueError, approx_derivative,
                       self.fun_vector_vector, x0, bounds=(lb, ub))
 
-        x0 = np.array([-1.0, 1.0])
+        x0 = xp.asarray([-1.0, 1.0])
+        jac_true = self.jac_vector_vector(x0)
         jac_diff = approx_derivative(self.fun_vector_vector, x0,
                                      method='2-point', bounds=(lb, ub))
-        jac_true = self.jac_vector_vector(x0)
-        assert_allclose(jac_diff, jac_true, rtol=1e-6)
+        assert array_namespace(jac_diff) == xp
+        xp_assert_close(jac_diff, jac_true, rtol=1e-6)
 
-    def test_with_bounds_3_point(self):
+    @pytest.mark.skip_xp_backends(
+        'dask.array',
+        reason='boolean-mask writes used to adjust steps near bounds '
+               'produce unknown chunk sizes'
+    )
+    def test_with_bounds_3_point(self, xp):
         lb = np.array([1.0, 1.0])
         ub = np.array([2.0, 2.0])
 
-        x0 = np.array([1.0, 2.0])
+        x0 = xp.asarray([1.0, 2.0])
         jac_true = self.jac_vector_vector(x0)
 
         jac_diff = approx_derivative(self.fun_vector_vector, x0)
-        assert_allclose(jac_diff, jac_true, rtol=1e-9)
+        assert array_namespace(jac_diff) == xp
+        xp_assert_close(jac_diff, jac_true, rtol=1e-9)
 
         jac_diff = approx_derivative(self.fun_vector_vector, x0,
                                      bounds=(lb, np.inf))
-        assert_allclose(jac_diff, jac_true, rtol=1e-9)
+        xp_assert_close(jac_diff, jac_true, rtol=1e-9)
 
         jac_diff = approx_derivative(self.fun_vector_vector, x0,
                                      bounds=(-np.inf, ub))
-        assert_allclose(jac_diff, jac_true, rtol=1e-9)
+        xp_assert_close(jac_diff, jac_true, rtol=1e-9)
 
         jac_diff = approx_derivative(self.fun_vector_vector, x0,
                                      bounds=(lb, ub))
-        assert_allclose(jac_diff, jac_true, rtol=1e-9)
+        xp_assert_close(jac_diff, jac_true, rtol=1e-9)
 
-    def test_tight_bounds(self):
-        x0 = np.array([10.0, 10.0])
+    @pytest.mark.skip_xp_backends(
+        'dask.array',
+        reason='boolean-mask writes used to adjust steps near bounds '
+               'produce unknown chunk sizes'
+    )
+    def test_tight_bounds(self, xp):
+        x0 = xp.asarray([10.0, 10.0])
         lb = x0 - 3e-9
         ub = x0 + 2e-9
         jac_true = self.jac_vector_vector(x0)
         jac_diff = approx_derivative(
             self.fun_vector_vector, x0, method='2-point', bounds=(lb, ub))
-        assert_allclose(jac_diff, jac_true, rtol=1e-6)
+        assert array_namespace(jac_diff) == xp
+        xp_assert_close(jac_diff, jac_true, rtol=1e-6)
         jac_diff = approx_derivative(
             self.fun_vector_vector, x0, method='2-point',
             rel_step=1e-6, bounds=(lb, ub))
-        assert_allclose(jac_diff, jac_true, rtol=1e-6)
+        xp_assert_close(jac_diff, jac_true, rtol=1e-6)
 
         jac_diff = approx_derivative(
             self.fun_vector_vector, x0, bounds=(lb, ub))
-        assert_allclose(jac_diff, jac_true, rtol=1e-6)
+        xp_assert_close(jac_diff, jac_true, rtol=1e-6)
         jac_diff = approx_derivative(
             self.fun_vector_vector, x0, rel_step=1e-6, bounds=(lb, ub))
-        assert_allclose(jac_true, jac_diff, rtol=1e-6)
+        xp_assert_close(jac_true, jac_diff, rtol=1e-6)
 
-    def test_bound_switches(self):
+    @pytest.mark.skip_xp_backends(
+        'dask.array',
+        reason='boolean-mask writes used to adjust steps near bounds '
+               'produce unknown chunk sizes'
+    )
+    def test_bound_switches(self, xp):
         lb = -1e-8
         ub = 1e-8
-        x0 = 0.0
-        jac_true = self.jac_with_nan(x0)
+        x0 = xp.asarray(0.0)
+        jac_true = self.jac_with_nan(xpx.atleast_nd(x0, ndim=1, xp=xp))
         jac_diff_2 = approx_derivative(
             self.fun_with_nan, x0, method='2-point', rel_step=1e-6,
             bounds=(lb, ub))
         jac_diff_3 = approx_derivative(
             self.fun_with_nan, x0, rel_step=1e-6, bounds=(lb, ub))
-        assert_allclose(jac_diff_2, jac_true, rtol=1e-6)
-        assert_allclose(jac_diff_3, jac_true, rtol=1e-9)
+        assert array_namespace(jac_diff_2) == xp
+        assert array_namespace(jac_diff_3) == xp
+        xp_assert_close(jac_diff_2, jac_true, rtol=1e-6)
+        xp_assert_close(jac_diff_3, jac_true, rtol=1e-9)
 
-        x0 = 1e-8
-        jac_true = self.jac_with_nan(x0)
+        x0 = xp.asarray(1e-8)
+        jac_true = self.jac_with_nan(xpx.atleast_nd(x0, ndim=1, xp=xp))
         jac_diff_2 = approx_derivative(
             self.fun_with_nan, x0, method='2-point', rel_step=1e-6,
             bounds=(lb, ub))
         jac_diff_3 = approx_derivative(
             self.fun_with_nan, x0, rel_step=1e-6, bounds=(lb, ub))
-        assert_allclose(jac_diff_2, jac_true, rtol=1e-6)
-        assert_allclose(jac_diff_3, jac_true, rtol=1e-9)
+        xp_assert_close(jac_diff_2, jac_true, rtol=1e-6)
+        xp_assert_close(jac_diff_3, jac_true, rtol=1e-9)
 
     def test_non_numpy(self):
         x0 = 1.0
@@ -601,8 +680,6 @@ class TestApproxDerivativesDense:
                                     x0,
                                     kwargs={'arg': 42})
         assert_(accuracy < 1e-9)
-
-
 class TestApproxDerivativeSparse:
     # Example from Numerical Optimization 2nd edition, p. 198.
     def setup_method(self):
